@@ -1,11 +1,7 @@
 <div align="center">
 
 # XVINavBench
-
 ## A Comprehensive Real-to-Sim Benchmark for Evaluating Open-World Humanoid Navigation Generalists
-
-<br />
-
 [🌐 Website](https://xvinavbench.xvirobotics.com/) |
 [🏆 Leaderboard](https://xvinavbench.xvirobotics.com/leaderboard/) |
 [🗺️ 120 Scenes](https://xvinavbench.xvirobotics.com/scenes/) |
