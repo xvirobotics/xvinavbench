@@ -61,41 +61,45 @@ def _env_int(name: str, default: int | None) -> int | None:
     return int(raw)
 
 
-def _path(rng: random.Random, *, reverse: bool, alignment: str) -> dict[str, Any]:
-    """Aim the initial facing inside or outside the 45° alignment threshold."""
-    angle = rng.choice((-15, 0, 15)) if alignment == "direct" else rng.choice((-75, -60, 60, 75))
+def _path(distance: float, angle: int = 0, *, follow: bool = False) -> dict[str, Any]:
+    """Build a straight path. A negative distance reverses travel, not facing."""
     yaw = math.radians(angle)
-    length = rng.choice((0.35, 0.45, 0.55))
-    # Reverse changes the travel vector. The robot still faces yaw.
-    distance = -length if reverse else length
-    dx, dy = distance * math.cos(yaw), distance * math.sin(yaw)
-    points = [
-        [dx * i / _PATH_WAYPOINTS, dy * i / _PATH_WAYPOINTS, yaw]
-        for i in range(1, _PATH_WAYPOINTS + 1)
-    ]
-    return B.path(points, reverse=reverse, follow_original_path_after_turn=alignment == "follow")
+    dx = distance * math.cos(yaw) / _PATH_WAYPOINTS
+    dy = distance * math.sin(yaw) / _PATH_WAYPOINTS
+    points = [[dx * i, dy * i, yaw] for i in range(1, _PATH_WAYPOINTS + 1)]
+    return B.path(points, reverse=distance < 0, follow_original_path_after_turn=follow)
 
 
 def _action_round(rng: random.Random) -> list[tuple[str, Any]]:
-    """Shuffle a complete round, keeping the order within each decision intact."""
-    first_turn = rng.choice(("left", "right"))
-    other_turn = "right" if first_turn == "left" else "left"
-    forward = B.discrete_sequence(
-        ["forward", first_turn], forward_m=rng.choice((0.25, 0.4, 0.5)), turn_deg=rng.choice(_TURN_DEGREES)
-    )
-    backward = B.discrete_sequence(
-        ["backward", other_turn], forward_m=rng.choice((0.25, 0.4)), turn_deg=rng.choice(_TURN_DEGREES)
-    )
-    decisions = [
-        ("forward_turn", [B.head_pitch(rng.choice((10, 15, 25))), *forward]),
-        ("backward_turn", [B.head_pitch(rng.choice((-10, -20, -36))), *backward]),
+    """Shuffle short out-and-back pairs to limit drift in a blind smoke test."""
+    turn = rng.choice(_TURN_DEGREES) * rng.choice((-1, 1))
+    distance = rng.choice((0.25, 0.30, 0.35))
+    align = rng.choice((-75, -60, 60, 75))
+    heading = rng.choice((-75, -60, 60, 75))
+    forward = rng.choice((0.30, 0.35, 0.40))
+    reverse = rng.choice((0.30, 0.35, 0.40))
+
+    # Each pair uses two policy decisions. The second uses a fresh observation.
+    pairs = [
+        [
+            ("turn_forward", [B.head_pitch(rng.choice((10, 15, 25))), B.turn(turn), B.forward(distance)]),
+            ("backward_turn", [B.head_pitch(rng.choice((-10, -20, -36))), B.backward(distance), B.turn(-turn)]),
+        ],
+        [
+            ("path_forward_follow", _path(forward, heading, follow=True)),
+            ("path_reverse_direct", _path(-forward)),
+        ],
+        [
+            ("path_reverse_follow", _path(-reverse, -heading, follow=True)),
+            ("path_forward_direct", _path(reverse)),
+        ],
+        [
+            ("path_forward_reobserve", _path(forward, align)),
+            ("path_reverse_reobserve", _path(-reverse, -align)),
+        ],
     ]
-    for reverse in (False, True):
-        for alignment in ("direct", "reobserve", "follow"):
-            family = f"path_{'reverse' if reverse else 'forward'}_{alignment}"
-            decisions.append((family, _path(rng, reverse=reverse, alignment=alignment)))
-    rng.shuffle(decisions)
-    # Return to neutral after both pitch changes, even if the round is repeated.
+    rng.shuffle(pairs)
+    decisions = [decision for pair in pairs for decision in pair]
     decisions.append(("level_and_path", [B.head_pitch(0), B.path([[0.25, 0.0, 0.0]])]))
     return decisions
 

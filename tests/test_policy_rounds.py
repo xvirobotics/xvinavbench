@@ -94,6 +94,34 @@ class PolicyRounds(unittest.TestCase):
             orders.add(tuple(e["family"] for e in agent.history[:9]))
         self.assertGreater(len(orders), 1)
 
+    def test_out_and_back_pairs(self):
+        # Ideal motion only. Physics and contact can change the actual position.
+        for seed in range(100):
+            moves = self.play(policy.RandomPolicy(seed=seed))
+            for start in range(0, 8, 2):
+                yaw = 0.0
+                position = 0j
+                for decision in moves[start:start + 2]:
+                    for cmd in decision if isinstance(decision, list) else [decision]:
+                        p = cmd["parameters"]
+                        op = p.get("operation")
+                        if op == "head_pitch":
+                            continue
+                        if op == "turn":
+                            yaw += math.radians(p["angle_deg"])
+                            continue
+                        if op in ("forward", "backward"):
+                            distance = p["distance_m"] * (1 if op == "forward" else -1)
+                        else:
+                            x, y, rotation = p["points"][-1]
+                            yaw += rotation
+                            if abs(rotation) > math.pi / 4 and not p.get("follow_original_path_after_turn"):
+                                continue
+                            distance = math.hypot(x, y) * (-1 if p.get("reverse") else 1)
+                        position += distance * complex(math.cos(yaw), math.sin(yaw))
+                        self.assertLessEqual(abs(position), 0.4 + 1e-9)
+                self.assertAlmostEqual(abs(position), 0)
+
     def test_replay_across_resets_and_workers(self):
         agent = policy.RandomPolicy(seed=0)
         first = self.play(agent)

@@ -48,12 +48,16 @@ the episode open.
 
 ## RandomPolicy
 
-A complete round produces nine decisions. The first eight are shuffled. The
-last restores neutral neck pitch and requests a short single-point path.
+A complete round produces nine decisions. The policy shuffles four pairs
+of decisions. Each pair combines opposite turns or short outward and return
+moves to limit drift. The last decision restores neutral neck pitch and
+requests a short single-point path. Distance, angle and order vary by seed.
+The return moves use the current observation frame. Actual displacement depends
+on tracking error and obstacles.
 
 | Decisions per round | Commands |
 | --- | --- |
-| 2 | Pitch up, advance and turn in one group. Pitch down, back up and turn the opposite way in another. |
+| 2 | Pitch up, turn and advance in one group. Pitch down, back up and turn the opposite way in another. |
 | 2 | Follow a forward or reverse path directly. |
 | 2 | Align to a forward or reverse path, then return a new observation to the policy. |
 | 2 | Align to a forward or reverse path, then follow the original path. |
