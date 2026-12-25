@@ -26,17 +26,17 @@ Designed for fairness, scalability, and ease of integration, XVINavBench decoupl
 | **Scanned Scenes** | **120** real-world indoor & outdoor scenes |
 | **Official Episodes** | **1,640** standardized evaluation episodes |
 | **Task Families** | **7** diverse navigation capabilities |
-| **Action Profiles** | **3** standardized control interfaces (`discrete`, `trajectory`, `navigation`) |
+| **Actions** | [Primitives, paths, grouped actions and STOP](ACTIONS.md) |
 | **Sensor Track** | First-person **RGB** (`rgb`, 640×480 fisheye JPEG) |
 | **Public Dev Split** | **XVI-Home10** (10 scanned homes on Hugging Face) |
 
-### Task Families & Action Profiles
+### Task Families & Actions
 
 <table align="center">
   <thead>
     <tr>
       <th align="left">7 Task Families</th>
-      <th align="left">3 Action Profiles</th>
+      <th align="left">Actions in any episode</th>
     </tr>
   </thead>
   <tbody>
@@ -48,12 +48,12 @@ Designed for fairness, scalability, and ease of integration, XVINavBench decoupl
         • <b>Backtracking</b> — Recall and return to previously visited locations<br/>
         • <b>Demand Driven</b> — Infer targets from functional user needs<br/>
         • <b>All-Region</b> — Explore and cover all required target regions<br/>
-        • <b>Precise Navigation</b> — Reach tight goal regions accurately
+        • <b>Precision Navigation</b> — Reach tight goal regions accurately
       </td>
       <td valign="top">
-        • <b><code>discrete</code></b> — Discrete movement primitives (forward, backward, turn, grouped sequences)<br/><br/>
-        • <b><code>trajectory</code></b> — Discrete primitives plus smooth SE(2) root waypoint paths (<code>path</code> / <code>reverse=True</code>)<br/><br/>
-        • <b><code>navigation</code></b> — Full trajectory control plus actuated head pitch (<code>head_pitch</code> in <code>[-36°, +25°]</code>)
+        • Move forward or backward, turn, and set head pitch.<br/><br/>
+        • Track a path in either direction. After turning, request a new observation or continue along the original path.<br/><br/>
+        • Group up to nine entries. End with <code>STOP</code> for scoring.
       </td>
     </tr>
   </tbody>
@@ -61,24 +61,31 @@ Designed for fairness, scalability, and ease of integration, XVINavBench decoupl
 
 ---
 
-## 🚀 What's New
+## SDK 0.1.1
 
-- **\[2026.12.25\]** We published the xvinavbench-v0.1.0
-
----
+Forward and backward motion now use the same controller. See the
+[action reference](ACTIONS.md) for distances, angles and examples.
+Run the installer from the extracted directory to use the included wheels.
 
 ## ✨ Highlights
 
 - 🌍 **120 Photorealistic Real-to-Sim Environments** — Reconstructed with 3D Gaussian Splatting (3DGS) across 11 indoor and outdoor space types (homes, offices, malls, supermarkets, restaurants, streets, parks, clinics, auditoriums, education, and parcel stations), paired with USD collision meshes and occupancy maps.
 - 🤖 **Full-Body Humanoid Execution (Unitree G1+)** — Closed-loop **50 Hz** physics execution in Isaac Sim & Isaac Lab with **10 Hz** first-person `640×480` fisheye RGB streaming, 29-DoF joint feedback, and actuated neck pitch (`[-36°, +25°]`).
 - 🧭 **Seven Complementary Navigation Capabilities** — **1,640** standardized Prime-1640 episodes spanning *Single-Object*, *Multi-Object*, *Instruction Following*, *Backtracking*, *Demand Driven*, *All-Region*, and *Precision Navigation*.
-- 🎛️ **Unified Multi-Level Action Interfaces** — One protocol supporting `discrete` movement primitives (including grouped sequences), `trajectory` SE(2) root waypoint paths, and full `navigation` control with head pitch and explicit `STOP`.
+- **One action interface** lets a policy mix primitives, paths and head pitch in a single episode.
 - ⚡ **Zero-Setup Hosted Official Arena** — Prototype locally on **XVI-Home10** (`400` non-overlapping episodes), then subclass `BasePolicy` once to submit against the hosted HTTPS API with `--parallelism 8` concurrency, crash-safe auto-resume, and live web progress/video inspection.
 - 📊 **Reproducible Scoring & Live Leaderboard** — Ranked by episode-level `Overall SR` (ties broken by normalized `Score / 100` across `3,115` partial-credit units), with interactive filtering by task family, scene category, and open/closed-source status.
 
 ---
 
 ## 🛠️ Installation
+
+Clone the repository once and choose one of the two installation options.
+
+```bash
+git clone https://github.com/xvirobotics/xvinavbench.git
+cd xvinavbench
+```
 
 ### Full Install (Local Simulation + Remote API)
 
@@ -87,7 +94,7 @@ Use this option if you want to develop and debug locally on **XVI-Home10** with 
 > **Prerequisites:** Isaac Sim 5.1 and Isaac Lab 2.3.2 configured in your local environment (`ISAAC_SIM_PATH` / `ISAACLAB_PATH`).
 
 ```bash
-git clone https://github.com/xvirobotics/xvinavbench.git && cd xvinavbench && bash install.sh
+bash install.sh
 conda activate xvinavbench
 ```
 
@@ -98,15 +105,21 @@ This creates the `xvinavbench` Python 3.11 conda environment containing `xvinavb
 No local GPU simulator or Isaac Sim required — install only the lightweight `xvinavbench_client` SDK:
 
 ```bash
-git clone https://github.com/xvirobotics/xvinavbench.git && cd xvinavbench && bash install.sh --client
+bash install.sh --client
 conda activate xvinavbench-client
 ```
 
-For detailed guides, observation/action schemas, and metrics definitions, see the [full documentation](https://xvinavbench.xvirobotics.com/docs/).
+See the bundled [action reference](ACTIONS.md) for the policy interface.
 
 ---
 
 ## ⚡ Quick Start
+
+The bundled [RandomPolicy](ACTIONS.md#randompolicy) uses the same actions locally
+and remotely. A full round issues nine decisions, covering forward and backward
+motion, left and right turns, head pitch, grouped commands, and six path cases.
+It then sends `STOP`. Use `--seed 42` with `python policy.py` to replay the
+same requests for a given episode. An early episode end can shorten the round.
 
 ### 1. Local Evaluation (`XVI-Home10`)
 
@@ -121,7 +134,7 @@ xvinavbench-server --home ./XVI-Home10 doctor
 xvinavbench-server --home ./XVI-Home10 run --policy ./policy.py:create --limit 10 --out ./runs/eval10
 ```
 
-By default, local runs save **both first-person and third-person (`third_person.mp4`) videos** along with `summary.json`, `results.csv`, and `report.html` under `./runs/eval10`. Pass `--no-third-person` or `--no-video` to `policy.py` when running standalone to skip rendering if desired.
+By default, local runs save **first-person (`playback.mp4`) and third-person (`third_person.mp4`) videos** along with `summary.json`, `results.csv`, and `report.html` under `./runs/eval10`. Pass `--no-third-person` or `--no-video` to `policy.py` when running standalone to skip rendering if desired.
 
 ### 2. Official Remote Evaluation (`1,640` Episodes)
 
@@ -155,7 +168,7 @@ class MyPolicy(BasePolicy):
         rgb_jpeg = self.decode_rgb_bytes(obs)  # decode with PIL/cv2 inside your model stack
         self.step += 1
 
-        # Call your model with (rgb_jpeg, self.instruction, obs["head"], obs["joints"])
+        # Call your model with (rgb_jpeg, self.instruction, obs.get("head"))
         action = "STOP" if self.step >= 20 else B.forward(0.5)  # or B.turn(15), B.path(...)
         self.record_action(action)
         return action
@@ -186,15 +199,29 @@ python my_policy.py --mode remote --max-episodes 1640 --out ./runs/my_model
 
 ---
 
+## Testing the action interface
+
+Run these checks from the repository root. They do not submit evaluation runs.
+
+```bash
+# With the client-only installation
+python -m unittest discover -s tests -p test_policy_rounds.py -v
+
+# With the full installation
+python -m unittest discover -s tests -v
+```
+
 ## 📂 Repository Layout
 
 ```text
 .
 ├── install.sh                                      # Conda environment & wheel installer (--client for remote-only)
 ├── policy.py                                       # BasePolicy ABC, BasePolicy.cli(), RandomPolicy & MotionCheck
+├── ACTIONS.md                                      # Action parameters and examples
+├── tests/                                          # Policy, client and local runtime checks
 ├── dist/
-│   ├── xvinavbench_server-0.1.0-py3-none-any.whl   # Local evaluation server package
-│   └── xvinavbench_client-0.1.0-py3-none-any.whl   # Evaluation client SDK package
+│   ├── xvinavbench_server-0.1.1-py3-none-any.whl   # Local evaluation server package
+│   └── xvinavbench_client-0.1.1-py3-none-any.whl   # Evaluation client SDK package
 └── LICENSE                                         # Apache-2.0 + NO CLAUDE benchmark code license
 ```
 
