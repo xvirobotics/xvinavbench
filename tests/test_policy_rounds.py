@@ -1,0 +1,141 @@
+"""Client-only checks. Exercise the same factory used by the CLI and Home10."""
+
+import io
+import math
+import os
+import unittest
+from contextlib import ExitStack, redirect_stderr
+from unittest.mock import Mock, patch
+
+import policy
+from xvinavbench_client import BenchmarkClient as B, Session, run_group
+
+
+class PolicyRounds(unittest.TestCase):
+    def setUp(self):
+        contexts = ExitStack()
+        self.addCleanup(contexts.close)
+        contexts.enter_context(patch.dict(os.environ, XVI_MAX_STEPS="", XVI_RANDOM_SEED=""))
+        contexts.enter_context(redirect_stderr(io.StringIO()))
+
+    def play(self, agent, count=9, episode="test-01"):
+        agent.reset({"episode_id": episode})
+        moves = [agent.act({"rgb_b64": "AQID", "step_id": step}) for step in range(count)]
+        self.assertNotIn("STOP", moves)
+        self.assertEqual(agent.act({"jpeg_b64": "AQID", "step_id": count}), "STOP")
+        self.assertEqual(len(agent.history), count + 1)
+        return moves
+
+    def check_round(self, moves):
+        directions, turns, pitches, paths = [], [], [], []
+        single_points = 0
+        for decision in moves:
+            group = isinstance(decision, list)
+            if group:
+                self.assertTrue(1 <= len(decision) <= 9)
+            for action in decision if group else [decision]:
+                p = action["parameters"]
+                if action["kind"] == "primitive":
+                    op = p["operation"]
+                    if op == "head_pitch":
+                        self.assertTrue(-36 <= p["angle_deg"] <= 25)
+                        pitches.append(p["angle_deg"])
+                    elif op == "turn":
+                        self.assertIn(abs(p["angle_deg"]), (15, 30, 45))
+                        turns.append(p["angle_deg"])
+                    else:
+                        self.assertTrue(0 < p["distance_m"] <= 1)
+                        directions.append(op)
+                    continue
+                self.assertEqual(action["kind"], "path")
+                points = p["points"]
+                if group:
+                    self.assertEqual(len(points), 1)
+                    single_points += 1
+                    continue
+                self.assertGreater(len(points), 1)
+                reverse = p.get("reverse", False)
+                follow = p.get("follow_original_path_after_turn", False)
+                # Check geometry on the wire, independently of policy log labels.
+                x, y, _ = points[0]
+                yaw = math.atan2(-y, -x) if reverse else math.atan2(y, x)
+                if abs(math.degrees(yaw)) <= 45:
+                    self.assertFalse(follow)
+                    mode = "direct"
+                else:
+                    mode = "follow" if follow else "reobserve"
+                paths.append((reverse, mode))
+                previous = 0
+                for x, y, angle in points:
+                    self.assertAlmostEqual(angle, yaw)
+                    self.assertTrue(previous < math.hypot(x, y) <= 1)
+                    previous = math.hypot(x, y)
+        self.assertCountEqual(directions, ["forward", "backward"])
+        self.assertEqual(len(turns), 2)
+        self.assertLess(turns[0] * turns[1], 0)
+        self.assertEqual(len(pitches), 3)
+        self.assertLess(pitches[0] * pitches[1], 0)
+        self.assertEqual(pitches[-1], 0)
+        self.assertEqual(single_points, 1)
+        self.assertCountEqual(paths, [(rev, m) for rev in (True, False)
+                                      for m in ("direct", "follow", "reobserve")])
+
+    def test_default_factories_without_environment(self):
+        for factory in (policy.create, policy.random_policy):
+            self.check_round(self.play(factory()))
+
+    def test_full_rounds_and_random_order(self):
+        orders = set()
+        for seed in range(100):
+            agent = policy.RandomPolicy(seed=seed, max_steps=18)
+            moves = self.play(agent, 18)
+            self.check_round(moves[:9])
+            self.check_round(moves[9:])
+            orders.add(tuple(e["family"] for e in agent.history[:9]))
+        self.assertGreater(len(orders), 1)
+
+    def test_replay_across_resets_and_workers(self):
+        agent = policy.RandomPolicy(seed=0)
+        first = self.play(agent)
+        self.assertNotEqual(first, self.play(agent, episode="test-02"))
+        self.assertEqual(first, self.play(agent))
+        for profile in ("discrete", "trajectory", "navigation", "unified"):
+            self.assertEqual(first, self.play(policy.RandomPolicy(seed=0, action_profile=profile)))
+
+    def test_limits(self):
+        with patch.dict(os.environ, XVI_MAX_STEPS="4", XVI_RANDOM_SEED="31"):
+            short = self.play(policy.create(), 4)
+            self.assertEqual(short, self.play(policy.RandomPolicy(max_steps=9, seed=31))[:4])
+        for limit in (0, -1):
+            with self.assertRaises(ValueError):
+                policy.RandomPolicy(max_steps=limit)
+
+    def test_group_dispatch_and_failure(self):
+        commands = [B.head_pitch(0), B.backward(0.25), B.turn(-30), "STOP"]
+        with patch("xvinavbench_client._client.execute", return_value=({"step_id": 1}, True)) as send:
+            _, stopped = run_group(None, None, {}, commands, 0.1, "key")
+            self.assertTrue(stopped)
+            calls = send.call_args_list
+            self.assertEqual([c.args[3] for c in calls], commands[:-1])
+            self.assertEqual([c.kwargs["decision_remaining"] for c in calls], [3, 2, 1])
+            self.assertEqual({c.kwargs["inference_id"] for c in calls}, {"key"})
+            send.reset_mock()
+            send.return_value = ({"step_id": 2}, False)
+            _, stopped = run_group(None, None, {}, commands, 0.1, "key")
+            self.assertFalse(stopped)
+            send.assert_called_once()
+            for invalid in ([], ["STOP", B.turn(30)], [B.backward()] * 9 + ["STOP"],
+                            [B.path([[0.1, 0, 0], [0.2, 0, 0]])]):
+                with self.assertRaises(ValueError):
+                    run_group(None, None, {}, invalid, 0.1, "key")
+            send.assert_called_once()
+
+    def test_action_lifecycle_is_separate_from_stop(self):
+        session = Mock(spec=Session)
+        session.call.return_value = {"action": {}}
+        cmd = B.path([[0.2, 0, 0]])
+        Session.update_action(session, "a", cmd, expected_revision=2, source_observation_id="f", request_id="u")
+        session.call.assert_called_once_with("/actions/a/updates", dict(
+            action=cmd, expected_revision=2, source_observation_id="f", request_id="u"))
+        Session.cancel_action(session, "a", request_id="c")
+        session.call.assert_called_with("/actions/a/cancel", {"request_id": "c"})

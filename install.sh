@@ -18,7 +18,7 @@ set -euo pipefail
 # ============================================================================
 REPO_OWNER="xvirobotics"
 REPO_NAME="xvinavbench"
-DEFAULT_VERSION="${XVI_VERSION:-0.1.0}"
+DEFAULT_VERSION="${XVI_VERSION:-0.1.1}"
 DEFAULT_PYTHON="${XVI_PYTHON_VERSION:-3.11}"
 DEFAULT_HOME="${XVI_HOME:-./XVI-Home10}"
 MODE="dev"
@@ -62,7 +62,7 @@ Options:
                        Defaults: "xvinavbench" (--dev), "xvinavbench-client" (--client).
       --home <dir>     Suggested directory for Step 2 HF download (default: ./XVI-Home10).
   -p, --python <ver>   Python version for the conda env (default: 3.11, requires >=3.10).
-  -v, --version <ver>  Wheel release version (default: 0.1.0).
+  -v, --version <ver>  Wheel release version (default: 0.1.1).
       --no-hf          Skip installing huggingface_hub (hf CLI) in --dev mode.
       --no-deps        Pass --no-deps when installing xvinavbench_server.
   -h, --help           Show this help and exit.
