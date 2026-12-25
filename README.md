@@ -14,8 +14,7 @@
 [🚀 Submit a Run](https://xvinavbench.xvirobotics.com/eval/)
 
 </div>
-
-https://github.com/user-attachments/assets/a79adfdc-5c83-41e2-8835-e36477dd4f2f
+https://github.com/user-attachments/assets/6e7c23a4-2728-441b-9329-c28b55fc52dc
 
 ---
 
