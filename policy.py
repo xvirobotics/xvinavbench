@@ -504,11 +504,15 @@ def _connect_or_resume_run(
         )
         return api_url, None, app, False, 2
 
-    _rlog(f"[remote] creating approved run (parallelism={args.parallelism}) ...")
+    approval = app.get("approval") or {}
+    auth = app.get("authorization") or {}
+    approved_par = auth.get("parallelism") or approval.get("parallelism")
+    requested_par = min(args.parallelism, int(approved_par)) if approved_par else args.parallelism
+    _rlog(f"[remote] creating approved run (parallelism={requested_par}) ...")
     run = client.create_approved_run(
         args.application_id,
         args.access_token,
-        parallelism=args.parallelism,
+        parallelism=requested_par,
     )
     run.save_credentials(default_creds)
     _rlog(f"[remote] saved run credentials to {default_creds} (keep this file to auto-resume)")
@@ -519,6 +523,9 @@ def _connect_or_resume_run(
 def _run_remote(args: argparse.Namespace, default_factory: Any = None) -> int:
     from xvinavbench_client import execute, next_frames, run_group
 
+    if not 1 <= args.parallelism <= 48:
+        raise ValueError("--parallelism must be between 1 and 48")
+
     out_dir = Path(args.out).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -526,12 +533,17 @@ def _run_remote(args: argparse.Namespace, default_factory: Any = None) -> int:
     if already_finished or code != 0 or run is None:
         return code
 
-    if not 1 <= args.parallelism <= 12:
-        raise ValueError("--parallelism must be between 1 and 12")
+    approved_cap = (st.get("authorization") or {}).get("parallelism") or (st.get("spec") or {}).get("parallelism")
+    max_allowed = int(approved_cap) if approved_cap else args.parallelism
+    workers = max(1, min(args.parallelism, max_allowed, max(1, args.max_episodes)))
+    client_chunks: list[int] = []
+    remaining_workers = workers
+    while remaining_workers > 0:
+        take = min(12, remaining_workers)
+        client_chunks.append(take)
+        remaining_workers -= take
 
     profile = args.profile or (st.get("spec") or {}).get("control_profile") or "navigation"
-    workers = max(1, min(args.parallelism, max(1, args.max_episodes)))
-
     if args.policy:
         factory = _load_policy_factory(args.policy)
         policy_label = f"custom ({args.policy})"
@@ -565,7 +577,7 @@ def _run_remote(args: argparse.Namespace, default_factory: Any = None) -> int:
         print(f"  Server State   : {st.get('state', 'active')} — {server_progress}", flush=True)
         print(f"  API URL        : {api_url}", flush=True)
         print(f"  Policy         : {policy_label}", flush=True)
-        print(f"  Parallelism    : {args.parallelism} (active workers: {workers}, max_episodes: {args.max_episodes})", flush=True)
+        print(f"  Parallelism    : {workers} requested={args.parallelism} (groups={client_chunks}, max_episodes={args.max_episodes})", flush=True)
         print(f"  Output Dir     : {out_dir}", flush=True)
         print(f"  Credentials    : {creds_display}", flush=True)
         print(f"  Live View      : {portal_url} (View Previous Results)", flush=True)
@@ -582,13 +594,26 @@ def _run_remote(args: argparse.Namespace, default_factory: Any = None) -> int:
 
     reports: list[dict[str, Any]] = []
     lock = threading.Lock()
-    claimed = 0
+    cond = threading.Condition(lock)
+    active_claims = 0
     exhausted = False
     session_completed = 0
     session_failed = 0
     in_flight = 0
     interrupted = False
+    worker_seq = 0
+    worker_tls = threading.local()
     run_t0 = time.monotonic()
+
+    def _worker_id() -> int:
+        nonlocal worker_seq
+        wid = getattr(worker_tls, "wid", None)
+        if wid is None:
+            with lock:
+                worker_seq += 1
+                wid = worker_seq
+            worker_tls.wid = wid
+        return wid
 
     def _progress_str() -> str:
         # Caller holds lock.
@@ -607,8 +632,9 @@ def _run_remote(args: argparse.Namespace, default_factory: Any = None) -> int:
             return f"{done}/{total_requested} ({pct:.1f}%) | active={in_flight} | elapsed={_format_duration(elapsed)} | eta={eta}"
         return f"done={done} | active={in_flight} | elapsed={_format_duration(elapsed)}"
 
-    def _run_one_episode(worker_id: int, session: Any) -> dict[str, Any]:
+    def _handle_session(session: Any) -> str:
         nonlocal in_flight, session_completed, session_failed
+        worker_id = _worker_id()
         task = session.task or {}
         ep_id = str(task.get("episode_id") or session.id)[:12]
         sid = str(session.id)[:8]
@@ -627,7 +653,9 @@ def _run_remote(args: argparse.Namespace, default_factory: Any = None) -> int:
         try:
             policy.reset(session.task)
             frames = next_frames(session, decisions_only=True)
-            obs = session.start()
+            obs = session.observation
+            if obs is None:
+                obs = session.observe()
             _rlog(
                 f'[remote][w{worker_id}] START ep={ep_id} session={sid} '
                 f'scene={scene} family={family} | "{instr_preview}"'
@@ -693,52 +721,75 @@ def _run_remote(args: argparse.Namespace, default_factory: Any = None) -> int:
                 except Exception:
                     pass
             ep_elapsed = time.monotonic() - ep_t0
-            with lock:
+            with cond:
                 in_flight = max(0, in_flight - 1)
                 session_completed += 1
                 if ep_state in ("failed", "cancelled", "error"):
                     session_failed += 1
+                reports.append(ep_entry)
                 prog = _progress_str()
+                cond.notify_all()
             _rlog(
                 f"[remote][w{worker_id}] DONE  ep={ep_id} session={sid} "
                 f"state={ep_state} steps={decision_idx} time={_format_duration(ep_elapsed)} | {prog}"
             )
-            return ep_entry
+            return stop_reason
         except Exception as exc:
-            with lock:
+            with cond:
                 in_flight = max(0, in_flight - 1)
+                cond.notify_all()
             _rlog(f"[remote][w{worker_id}] ERROR ep={ep_id} session={sid}: {exc}", err=True)
             raise
-        finally:
-            session.close_heartbeat()
 
-    def _worker_loop(worker_id: int) -> None:
-        nonlocal claimed, exhausted
-        while True:
-            with lock:
-                if interrupted or exhausted or claimed >= args.max_episodes:
-                    return
-                claimed += 1
-                prog = _progress_str()
-            _rlog(f"[remote][w{worker_id}] requesting next episode ({prog}) ...")
-            session = run.next_episode()
-            if session is None:
-                with lock:
+    class _EpisodeGate:
+        def __init__(self, stop_ev: threading.Event) -> None:
+            self._stop_ev = stop_ev
+            self._acquired = False
+
+        def __enter__(self) -> bool:
+            nonlocal active_claims
+            with cond:
+                while True:
+                    if interrupted or self._stop_ev.is_set() or session_completed >= args.max_episodes:
+                        return False
+                    if session_completed + active_claims < args.max_episodes:
+                        active_claims += 1
+                        self._acquired = True
+                        return True
+                    cond.wait(timeout=0.5)
+
+        def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+            nonlocal active_claims
+            if self._acquired:
+                with cond:
+                    active_claims = max(0, active_claims - 1)
+                    cond.notify_all()
+                self._acquired = False
+
+    def _run_client_group(group_idx: int, chunk_lanes: int) -> None:
+        nonlocal exhausted
+        group_client = run.client if group_idx == 0 else B(api_url)
+        group_run = run if group_idx == 0 else group_client.resume_run(run.id, run.token)
+        group_run.admission = _EpisodeGate
+        try:
+            group_run.run_parallel(_handle_session, parallelism=chunk_lanes)
+            with cond:
+                if session_completed < args.max_episodes and not interrupted:
                     exhausted = True
-                _rlog(f"[remote][w{worker_id}] queue exhausted — worker done.")
-                return
-            ep_entry = _run_one_episode(worker_id, session)
-            with lock:
-                reports.append(ep_entry)
+                cond.notify_all()
+        finally:
+            if group_idx != 0:
+                group_client.close()
 
     try:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futs = [pool.submit(_worker_loop, wid) for wid in range(1, workers + 1)]
+        with ThreadPoolExecutor(max_workers=len(client_chunks)) as pool:
+            futs = [pool.submit(_run_client_group, idx, chunk) for idx, chunk in enumerate(client_chunks)]
             for fut in as_completed(futs):
                 fut.result()
     except KeyboardInterrupt:
-        with lock:
+        with cond:
             interrupted = True
+            cond.notify_all()
         _rlog("", err=True)
         _rlog("[remote] Interrupted by user (Ctrl+C). Saving partial metrics ...", err=True)
         metrics_path = out_dir / "metrics.json"
@@ -838,7 +889,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=argparse.SUPPRESS,
     )
     remote.add_argument("--max-episodes", type=int, default=1)
-    remote.add_argument("--parallelism", type=int, default=8, help="Concurrent remote episode workers (1-12, default: 8)")
+    remote.add_argument("--parallelism", type=int, default=24, help="Concurrent remote episode workers (1-48, default: 24)")
     return p.parse_args(argv)
 
 

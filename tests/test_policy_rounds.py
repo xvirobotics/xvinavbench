@@ -167,3 +167,98 @@ class PolicyRounds(unittest.TestCase):
             action=cmd, expected_revision=2, source_observation_id="f", request_id="u"))
         Session.cancel_action(session, "a", request_id="c")
         session.call.assert_called_with("/actions/a/cancel", {"request_id": "c"})
+
+    def test_remote_parallelism_default_and_sharding(self):
+        import tempfile
+        from pathlib import Path
+
+        args = policy._parse_args(["--mode", "remote"])
+        self.assertEqual(args.parallelism, 24)
+
+        bad_args = policy._parse_args(["--mode", "remote", "--parallelism", "49"])
+        with self.assertRaises(ValueError):
+            policy._run_remote(bad_args)
+
+        calls = []
+
+        class FakeRun:
+            def __init__(self, client, rid="run1", token="tok1"):
+                self.client = client
+                self.id = rid
+                self.token = token
+                self.admission = None
+
+            def status(self):
+                return {
+                    "state": "running",
+                    "completed_episodes": 0,
+                    "requested_episodes": 1640,
+                    "authorization": {"state": "active", "parallelism": 36},
+                    "spec": {"control_profile": "navigation", "parallelism": 24},
+                }
+
+            def save_credentials(self, path):
+                Path(path).write_text('{"api_url":"https://x","run_id":"run1","run_token":"tok1"}')
+
+            def run_parallel(self, handler, *, parallelism=12, **kwargs):
+                calls.append(parallelism)
+                if self.admission:
+                    with self.admission(type("E", (), {"is_set": lambda s: False})()) as ok:
+                        if ok:
+                            sess = Mock()
+                            sess.id = f"s-{len(calls)}"
+                            sess.task = {"episode_id": f"ep-{len(calls)}"}
+                            sess.observation = {"step_id": 0, "rgb_b64": "AQID", "done": True}
+                            sess.wait_terminal.return_value = {"state": "completed"}
+                            handler(sess)
+
+            def session_report(self, sid):
+                return {"session_id": sid}
+
+            def download(self, *a, **kw):
+                pass
+
+        class FakeClient(B):
+            def __init__(self, url):
+                self.url = url
+
+            def application(self, aid, tok):
+                return {"state": "approved", "approval": {"parallelism": 36}, "authorization": {"parallelism": 36}}
+
+            def create_approved_run(self, aid, tok, parallelism=None):
+                self.created_parallelism = parallelism
+                return FakeRun(self)
+
+            def resume_run(self, rid, tok):
+                return FakeRun(self, rid, tok)
+
+            def close(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_args = policy._parse_args([
+                "--mode", "remote",
+                "--application-id", "app1",
+                "--access-token", "tok1",
+                "--max-episodes", "2",
+                "--parallelism", "24",
+                "--out", tmp,
+            ])
+            with patch("policy.B", FakeClient), patch("xvinavbench_client.next_frames", return_value=[]):
+                # With max_episodes=2, workers clamps cleanly to 2 ([2]).
+                rc = policy._run_remote(run_args)
+            self.assertEqual(rc, 0)
+            self.assertEqual(calls, [2])
+
+            calls.clear()
+            run_args2 = policy._parse_args([
+                "--mode", "remote",
+                "--application-id", "app1",
+                "--access-token", "tok1",
+                "--max-episodes", "1640",
+                "--out", str(Path(tmp) / "run2"),
+            ])
+            with patch("policy.B", FakeClient), patch("xvinavbench_client.next_frames", return_value=[]):
+                rc2 = policy._run_remote(run_args2)
+            self.assertEqual(rc2, 0)
+            self.assertEqual(sorted(calls), [12, 12])
