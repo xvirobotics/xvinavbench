@@ -73,7 +73,7 @@ Run the installer from the extracted directory to use the included wheels.
 - 🤖 **Full-Body Humanoid Execution (Unitree G1+)** — Closed-loop **50 Hz** physics execution in Isaac Sim & Isaac Lab with **10 Hz** first-person `640×480` fisheye RGB streaming, 29-DoF joint feedback, and actuated neck pitch (`[-36°, +25°]`).
 - 🧭 **Seven Complementary Navigation Capabilities** — **1,640** standardized Prime-1640 episodes spanning *Single-Object*, *Multi-Object*, *Instruction Following*, *Backtracking*, *Demand Driven*, *All-Region*, and *Precision Navigation*.
 - **One action interface** lets a policy mix primitives, paths and head pitch in a single episode.
-- ⚡ **Zero-Setup Hosted Official Arena** — Prototype locally on **XVI-Home10** (`400` non-overlapping episodes), then subclass `BasePolicy` once to submit against the hosted HTTPS API with `--parallelism 24` concurrency, crash-safe auto-resume, and live web progress/video inspection.
+- ⚡ **Zero-Setup Hosted Official Arena** — Prototype locally on **XVI-Home10** (`400` non-overlapping episodes), then subclass `BasePolicy` once to submit against the hosted HTTPS API with `--parallelism 36` concurrency, crash-safe auto-resume, and live web progress/video inspection.
 - 📊 **Reproducible Scoring & Live Leaderboard** — Ranked by episode-level `Overall SR` (ties broken by normalized `Score / 100` across `3,115` partial-credit units), with interactive filtering by task family, scene category, and open/closed-source status.
 
 ---
@@ -177,13 +177,13 @@ if __name__ == "__main__":
     raise SystemExit(MyPolicy.cli())
 ```
 
-Run your custom policy locally or across all **1,640** official episodes (defaults to **`--parallelism 24`** concurrent workers with an independent policy instance per episode):
+Run your custom policy locally or across all **1,640** official episodes (defaults to **`--parallelism 36`** concurrent workers with an independent policy instance per episode):
 
 ```bash
 # Local test on XVI-Home10
 python my_policy.py --mode local --home ./XVI-Home10 --episode 1 --out ./runs/my_local
 
-# Official remote evaluation (defaults to --parallelism 24; adjustable 1–48)
+# Official remote evaluation (defaults to --parallelism 36; adjustable 1–48)
 python my_policy.py --mode remote --max-episodes 1640 --out ./runs/my_model
 ```
 

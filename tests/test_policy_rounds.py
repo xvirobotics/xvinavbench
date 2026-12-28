@@ -173,7 +173,7 @@ class PolicyRounds(unittest.TestCase):
         from pathlib import Path
 
         args = policy._parse_args(["--mode", "remote"])
-        self.assertEqual(args.parallelism, 24)
+        self.assertEqual(args.parallelism, 36)
 
         bad_args = policy._parse_args(["--mode", "remote", "--parallelism", "49"])
         with self.assertRaises(ValueError):
@@ -241,7 +241,7 @@ class PolicyRounds(unittest.TestCase):
                 "--application-id", "app1",
                 "--access-token", "tok1",
                 "--max-episodes", "2",
-                "--parallelism", "24",
+                "--parallelism", "36",
                 "--out", tmp,
             ])
             with patch("policy.B", FakeClient), patch("xvinavbench_client.next_frames", return_value=[]):
@@ -261,4 +261,4 @@ class PolicyRounds(unittest.TestCase):
             with patch("policy.B", FakeClient), patch("xvinavbench_client.next_frames", return_value=[]):
                 rc2 = policy._run_remote(run_args2)
             self.assertEqual(rc2, 0)
-            self.assertEqual(sorted(calls), [12, 12])
+            self.assertEqual(sorted(calls), [12, 12, 12])

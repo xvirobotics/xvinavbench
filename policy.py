@@ -889,7 +889,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=argparse.SUPPRESS,
     )
     remote.add_argument("--max-episodes", type=int, default=1)
-    remote.add_argument("--parallelism", type=int, default=24, help="Concurrent remote episode workers (1-48, default: 24)")
+    remote.add_argument("--parallelism", type=int, default=36, help="Concurrent remote episode workers (1-48, default: 36)")
     return p.parse_args(argv)
 
 
