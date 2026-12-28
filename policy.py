@@ -413,7 +413,26 @@ def _results_portal_url(api_url: str) -> str:
     return f"{api_url.rstrip('/')}/eval/"
 
 
-_TERMINAL_RUN_STATES = ("completed", "cancelled", "failed")
+_TERMINAL_RUN_STATES = ("completed", "incomplete", "failed")
+
+
+def _run_disposition(
+    run_state: str | None,
+    auth: dict[str, Any] | None,
+    app_state: str | None = None,
+    complete: bool | None = None,
+) -> tuple[bool, bool]:
+    """Return (finished, blocked_by_operator) so user-cancelled/paused runs can resume."""
+    auth = auth or {}
+    auth_state = auth.get("state")
+    auth_reason = auth.get("reason")
+    if app_state in ("revoked", "rejected") or auth_reason == "operator_revoked":
+        return True, True
+    if auth_state in ("revoked", "expired") and auth_reason != "user_cancel":
+        return True, True
+    if complete is True or run_state in _TERMINAL_RUN_STATES:
+        return True, False
+    return False, False
 
 
 def _write_remote_summary(out_dir: Path, run: Any, st: dict[str, Any]) -> Path:
@@ -450,8 +469,17 @@ def _connect_or_resume_run(
         run = client.resume_run(creds["run_id"], creds["run_token"])
         st = run.status()
         run_state = st.get("state")
-        grant_state = (st.get("authorization") or {}).get("state")
-        if run_state in _TERMINAL_RUN_STATES or st.get("complete") is True:
+        grant = st.get("authorization") or {}
+        grant_state = grant.get("state")
+        finished, blocked = _run_disposition(run_state, grant, complete=st.get("complete"))
+        if blocked:
+            _rlog(
+                f"[remote] run_id={run.id} authorization is {grant_state} "
+                f"(reason={grant.get('reason')}).",
+                err=True,
+            )
+            return api_url, run, st, False, 2
+        if finished:
             summary_path = _write_remote_summary(out_dir, run, st)
             completed = st.get("completed_episodes")
             requested = st.get("requested_episodes")
@@ -462,8 +490,47 @@ def _connect_or_resume_run(
             _rlog(f"[remote] summary saved to {summary_path}")
             _rlog(f"[remote] view results at {_results_portal_url(api_url)}")
             return api_url, run, st, True, 0
-        if run_state == "paused" or grant_state == "paused":
-            _rlog(f"[remote] run_id={run.id} is paused — auto-resuming ...")
+        if run_state in ("paused", "cancelled") or grant_state == "paused":
+            _rlog(f"[remote] run_id={run.id} is {run_state} — auto-resuming ...")
+            run.resume()
+            st = run.status()
+            _rlog(
+                f"[remote] auto-resumed run_id={run.id} "
+                f"(state={st.get('state')}, grant={(st.get('authorization') or {}).get('state')})"
+            )
+        return api_url, run, st, False, 0
+
+    if args.run_id and args.access_token:
+        api_url = _normalize_api_url(args.api_url)
+        client = B(api_url)
+        _rlog(f"[remote] connecting to {api_url} (run_id={args.run_id}) ...")
+        run = client.resume_run(args.run_id, args.access_token)
+        run.save_credentials(default_creds)
+        st = run.status()
+        run_state = st.get("state")
+        grant = st.get("authorization") or {}
+        grant_state = grant.get("state")
+        finished, blocked = _run_disposition(run_state, grant, complete=st.get("complete"))
+        if blocked:
+            _rlog(
+                f"[remote] run_id={run.id} authorization is {grant_state} "
+                f"(reason={grant.get('reason')}).",
+                err=True,
+            )
+            return api_url, run, st, False, 2
+        if finished:
+            summary_path = _write_remote_summary(out_dir, run, st)
+            completed = st.get("completed_episodes")
+            requested = st.get("requested_episodes")
+            _rlog(
+                f"[remote] run_id={run.id} is already finished "
+                f"(state={run_state}, completed={completed}/{requested})."
+            )
+            _rlog(f"[remote] summary saved to {summary_path}")
+            _rlog(f"[remote] view results at {_results_portal_url(api_url)}")
+            return api_url, run, st, True, 0
+        if run_state in ("paused", "cancelled") or grant_state == "paused":
+            _rlog(f"[remote] run_id={run.id} is {run_state} — auto-resuming ...")
             run.resume()
             st = run.status()
             _rlog(
@@ -474,8 +541,8 @@ def _connect_or_resume_run(
 
     if not (args.api_url and args.application_id and args.access_token):
         _rlog(
-            "Remote mode requires either --credentials FILE (or existing <out>/credentials.json) "
-            "or --api-url + --application-id + --access-token.",
+            "Remote mode requires either --credentials FILE (or existing <out>/credentials.json), "
+            "--run-id + --access-token, or --api-url + --application-id + --access-token.",
             err=True,
         )
         return None, None, {}, False, 2
@@ -487,22 +554,54 @@ def _connect_or_resume_run(
     existing_run_id = app.get("run_id")
     if existing_run_id:
         app_state = app.get("state")
-        auth_state = (app.get("authorization") or {}).get("state")
-        if auth_state in _TERMINAL_RUN_STATES or app_state in _TERMINAL_RUN_STATES:
+        auth = app.get("authorization") or {}
+        auth_state = auth.get("state")
+        _, blocked = _run_disposition(None, auth, app_state=app_state)
+        if blocked:
             _rlog(
-                f"[remote] run_id={existing_run_id} for application {args.application_id} "
-                f"is already finished (state={app_state}, authorization={auth_state})."
+                f"[remote] application {args.application_id} / run_id={existing_run_id} "
+                f"authorization is {auth_state} (state={app_state}, reason={auth.get('reason')}).",
+                err=True,
             )
-            _rlog(f"[remote] view results at {_results_portal_url(api_url)}")
-            return api_url, None, app, True, 0
+            return api_url, None, app, False, 2
         _rlog(
-            f"[remote] application {args.application_id} already has active/paused "
-            f"run_id={existing_run_id} (state={app_state}, authorization={auth_state}), "
-            f"but no credentials.json was found at {default_creds}. "
-            f"Pass --credentials <path/to/credentials.json> (or reuse the original --out directory) to resume it.",
-            err=True,
+            f"[remote] reusing existing run_id={existing_run_id} for application "
+            f"{args.application_id} with provided access token ..."
         )
-        return api_url, None, app, False, 2
+        run = client.resume_run(existing_run_id, args.access_token)
+        run.save_credentials(default_creds)
+        st = run.status()
+        run_state = st.get("state")
+        grant = st.get("authorization") or {}
+        grant_state = grant.get("state")
+        finished, blocked = _run_disposition(run_state, grant, app_state=app_state, complete=st.get("complete"))
+        if blocked:
+            _rlog(
+                f"[remote] run_id={run.id} authorization is {grant_state} "
+                f"(reason={grant.get('reason')}).",
+                err=True,
+            )
+            return api_url, run, st, False, 2
+        if finished:
+            summary_path = _write_remote_summary(out_dir, run, st)
+            completed = st.get("completed_episodes")
+            requested = st.get("requested_episodes")
+            _rlog(
+                f"[remote] run_id={run.id} is already finished "
+                f"(state={run_state}, completed={completed}/{requested})."
+            )
+            _rlog(f"[remote] summary saved to {summary_path}")
+            _rlog(f"[remote] view results at {_results_portal_url(api_url)}")
+            return api_url, run, st, True, 0
+        if run_state in ("paused", "cancelled") or grant_state == "paused":
+            _rlog(f"[remote] run_id={run.id} is {run_state} — auto-resuming ...")
+            run.resume()
+            st = run.status()
+            _rlog(
+                f"[remote] auto-resumed run_id={run.id} "
+                f"(state={st.get('state')}, grant={(st.get('authorization') or {}).get('state')})"
+            )
+        return api_url, run, st, False, 0
 
     approval = app.get("approval") or {}
     auth = app.get("authorization") or {}
@@ -880,6 +979,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=os.environ.get("XVI_API_URL") or "https://xvinavbench.xvirobotics.com/api/v1",
     )
     remote.add_argument("--credentials", default=None, help="Path to credentials.json from save_credentials()")
+    remote.add_argument("--run-id", default=os.environ.get("XVI_RUN_ID") or None, help="Optional existing run_id to resume with --access-token")
     remote.add_argument("--application-id", default=os.environ.get("XVI_APPLICATION_ID") or None)
     remote.add_argument("--access-token", default=os.environ.get("XVI_ACCESS_TOKEN") or None)
     remote.add_argument(

@@ -262,3 +262,85 @@ class PolicyRounds(unittest.TestCase):
                 rc2 = policy._run_remote(run_args2)
             self.assertEqual(rc2, 0)
             self.assertEqual(sorted(calls), [12, 12, 12])
+
+    def test_remote_resume_after_user_cancel_same_id_and_token(self):
+        import tempfile
+        from pathlib import Path
+
+        events = []
+
+        class FakeRun:
+            def __init__(self, client, rid="run-existing", token="tok"):
+                self.client = client
+                self.id = rid
+                self.token = token
+                self.resumed = False
+
+            def status(self):
+                return {
+                    "state": "running" if self.resumed else "cancelled",
+                    "completed_episodes": 10,
+                    "requested_episodes": 1640,
+                    "authorization": {
+                        "state": "active" if self.resumed else "paused",
+                        "reason": None if self.resumed else "user_cancel",
+                        "parallelism": 36,
+                    },
+                    "spec": {"parallelism": 36},
+                }
+
+            def resume(self):
+                self.resumed = True
+                events.append(("resume", self.id, self.token))
+
+            def save_credentials(self, path):
+                Path(path).write_text(f'{{"api_url":"https://x","run_id":"{self.id}","run_token":"{self.token}"}}')
+
+        class FakeClient:
+            def __init__(self, url):
+                self.url = url
+
+            def application(self, aid, tok):
+                return {
+                    "id": aid,
+                    "state": "approved",
+                    "run_id": "run-existing",
+                    "authorization": {"state": "paused", "reason": "user_cancel", "parallelism": 36},
+                }
+
+            def resume_run(self, rid, tok):
+                events.append(("resume_run", rid, tok))
+                return FakeRun(self, rid, tok)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fresh_dir = Path(tmp) / "fresh_dir"
+            fresh_dir.mkdir(parents=True, exist_ok=True)
+            # 1. Re-running with same application_id + access_token without credentials.json
+            args1 = policy._parse_args([
+                "--mode", "remote",
+                "--application-id", "app-1",
+                "--access-token", "xvi_live_tok",
+                "--out", str(fresh_dir),
+            ])
+            with patch("policy.B", FakeClient):
+                _, run, st, finished, code = policy._connect_or_resume_run(args1, fresh_dir)
+            self.assertEqual(code, 0)
+            self.assertFalse(finished)
+            self.assertEqual(run.id, "run-existing")
+            self.assertEqual(st["state"], "running")
+
+            by_rid = Path(tmp) / "by_rid"
+            by_rid.mkdir(parents=True, exist_ok=True)
+            # 2. Re-running with explicit --run-id + --access-token
+            args2 = policy._parse_args([
+                "--mode", "remote",
+                "--run-id", "run-existing",
+                "--access-token", "xvi_live_tok",
+                "--out", str(by_rid),
+            ])
+            with patch("policy.B", FakeClient):
+                _, run2, st2, finished2, code2 = policy._connect_or_resume_run(args2, by_rid)
+            self.assertEqual(code2, 0)
+            self.assertFalse(finished2)
+            self.assertEqual(run2.id, "run-existing")
+            self.assertEqual(st2["state"], "running")
