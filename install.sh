@@ -18,13 +18,15 @@ set -euo pipefail
 # ============================================================================
 REPO_OWNER="xvirobotics"
 REPO_NAME="xvinavbench"
-DEFAULT_VERSION="${XVI_VERSION:-0.1.1}"
+DEFAULT_VERSION="${XVI_VERSION:-0.1.2}"
+DEFAULT_SERVER_VERSION="${XVI_SERVER_VERSION:-${XVI_VERSION:-0.1.1}}"
 DEFAULT_PYTHON="${XVI_PYTHON_VERSION:-3.11}"
 DEFAULT_HOME="${XVI_HOME:-./XVI-Home10}"
 MODE="dev"
 ENV_NAME=""
 HOME_DIR="$DEFAULT_HOME"
 VERSION="$DEFAULT_VERSION"
+SERVER_VERSION="$DEFAULT_SERVER_VERSION"
 PYTHON_VERSION="$DEFAULT_PYTHON"
 INSTALL_HF=1
 NO_DEPS=0
@@ -62,7 +64,7 @@ Options:
                        Defaults: "xvinavbench" (--dev), "xvinavbench-client" (--client).
       --home <dir>     Suggested directory for Step 2 HF download (default: ./XVI-Home10).
   -p, --python <ver>   Python version for the conda env (default: 3.11, requires >=3.10).
-  -v, --version <ver>  Wheel release version (default: 0.1.1).
+  -v, --version <ver>  Client wheel release version (default: 0.1.2).
       --no-hf          Skip installing huggingface_hub (hf CLI) in --dev mode.
       --no-deps        Pass --no-deps when installing xvinavbench_server.
   -h, --help           Show this help and exit.
@@ -125,10 +127,12 @@ while [[ $# -gt 0 ]]; do
     -v|--version)
       [[ $# -ge 2 ]] || { err "$1 requires a version string"; exit 1; }
       VERSION="$2"
+      SERVER_VERSION="$2"
       shift 2
       ;;
     --version=*)
       VERSION="${1#--version=}"
+      SERVER_VERSION="${1#--version=}"
       shift
       ;;
     --no-hf)
@@ -172,7 +176,7 @@ if (( PY_MAJOR < 3 || (PY_MAJOR == 3 && PY_MINOR < 10) )); then
 fi
 
 CLIENT_WHL_NAME="xvinavbench_client-${VERSION}-py3-none-any.whl"
-SERVER_WHL_NAME="xvinavbench_server-${VERSION}-py3-none-any.whl"
+SERVER_WHL_NAME="xvinavbench_server-${SERVER_VERSION}-py3-none-any.whl"
 RELEASE_BASE_URL="https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/download/v${VERSION}"
 RELEASE_API_URL="https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/tags/v${VERSION}"
 RAW_DIST_URL="https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/main/dist"
@@ -388,13 +392,11 @@ fetch_wheel() {
     return 0
   fi
 
-  if [[ -n "$TOKEN" ]]; then
-    info "Release asset unavailable; falling back to authenticated raw repo download..."
-    if download_file "${RAW_DIST_URL}/${whl_name}" "$dest"; then
-      ok "Downloaded $whl_name via GITHUB_TOKEN/GH_TOKEN."
-      printf '%s\n' "$dest"
-      return 0
-    fi
+  info "Release asset unavailable; falling back to raw repo download..."
+  if download_file "${RAW_DIST_URL}/${whl_name}" "$dest" 2>/dev/null; then
+    ok "Downloaded $whl_name from raw repo dist/."
+    printf '%s\n' "$dest"
+    return 0
   fi
 
   err "Failed to download ${whl_name}."

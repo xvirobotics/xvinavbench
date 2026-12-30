@@ -344,3 +344,91 @@ class PolicyRounds(unittest.TestCase):
             self.assertFalse(finished2)
             self.assertEqual(run2.id, "run-existing")
             self.assertEqual(st2["state"], "running")
+
+    def test_client_keepalive_redirects_poll_nonce_and_timeouts(self):
+        import json
+        import xvinavbench_client as xc
+        import xvinavbench_client._client as xc_client
+
+        self.assertEqual(xc.__version__, "0.1.2")
+
+        # 1. _with_poll_nonce appends xvi_poll only to dynamic polling GET routes
+        rgb_path = xc_client._with_poll_nonce("/api/v1/sessions/s1/rgb-frames?after=0&timeout_s=2")
+        self.assertIn("xvi_poll=", rgb_path)
+        self.assertEqual(xc_client._with_poll_nonce(rgb_path), rgb_path)
+        self.assertEqual(xc_client._with_poll_nonce("/api/v1/runs/r1/results"), "/api/v1/runs/r1/results")
+        self.assertEqual(xc_client._with_poll_nonce("/api/v1/sessions/s1/actions/a1"), "/api/v1/sessions/s1/actions/a1")
+
+        # 2. Same-origin 303 redirect stays on _KeepAlive connection pool without calling urlopen
+        class FakeResp:
+            def __init__(self, status, headers, payload, will_close=False):
+                self.status = status
+                self.reason = "OK" if status == 200 else "See Other"
+                self.headers = headers
+                self._payload = payload
+                self.will_close = will_close
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return self._payload
+
+        class FakeConn:
+            def __init__(self):
+                self.sock = Mock()
+                self.timeout = None
+                self.requests = []
+                self.closed = False
+                self._responses = [
+                    FakeResp(303, {"Location": "/api/v1/sessions/s1/rgb-frames?after=0&xvi_poll=" + "a" * 32}, b""),
+                    FakeResp(200, {"Content-Type": "application/json"}, json.dumps({"frames": [], "done": True}).encode()),
+                ]
+
+            def request(self, method, selector, body, headers):
+                self.requests.append((method, selector, headers))
+
+            def getresponse(self):
+                return self._responses.pop(0)
+
+            def close(self):
+                self.closed = True
+                self.sock = None
+
+        conn = FakeConn()
+        ka = xc_client._KeepAlive("https://xvinavbench.xvirobotics.com")
+        ka.idle.put(conn)
+        req = xc_client.Request(
+            "https://xvinavbench.xvirobotics.com/api/v1/sessions/s1/rgb-frames?after=0",
+            headers={"Authorization": "Bearer tok", "Accept-Encoding": "gzip"},
+        )
+        with patch("xvinavbench_client._client.urlopen", side_effect=AssertionError("urlopen must not be called")):
+            with ka.open(req, timeout=12.0) as resp:
+                data = json.load(resp)
+        self.assertEqual(data, {"frames": [], "done": True})
+        self.assertEqual(len(conn.requests), 2)
+        self.assertIn("xvi_poll=" + "a" * 32, conn.requests[1][1])
+        self.assertFalse(conn.closed)
+
+        # 3. Request headers + bounded socket timeout for short polls and POST /actions
+        client = B("https://xvinavbench.xvirobotics.com", timeout=40)
+        seen = []
+
+        def fake_open(req_obj, timeout):
+            seen.append((req_obj.full_url, dict(req_obj.header_items()), timeout))
+            return FakeResp(200, {"Content-Type": "application/json"}, b'{"ok":true}')
+
+        with patch.object(client._keep_alive, "open", side_effect=fake_open):
+            client.request("/api/v1/sessions/s1/rgb-frames?after=0&timeout_s=2", token="t")
+            client.request("/api/v1/sessions/s1/actions", {"request_id": "r1"}, token="t")
+            client.request("/api/v1/sessions/s1/actions/a1?timeout_s=25.0", token="t")
+
+        self.assertIn("xvi_poll=", seen[0][0])
+        self.assertEqual(seen[0][1].get("Accept-encoding"), "gzip")
+        self.assertEqual(seen[0][1].get("User-agent"), "xvinavbench-client/0.1.2")
+        self.assertEqual(seen[0][2], 12.0)
+        self.assertEqual(seen[1][2], 15.0)
+        self.assertEqual(seen[2][2], 40.0)

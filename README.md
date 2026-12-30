@@ -61,11 +61,15 @@ Designed for fairness, scalability, and ease of integration, XVINavBench decoupl
 
 ---
 
-## SDK 0.1.1
+## SDK 0.1.2
 
-Forward and backward motion now use the same controller. See the
-[action reference](ACTIONS.md) for distances, angles and examples.
-Run the installer from the extracted directory to use the included wheels.
+`xvinavbench_client 0.1.2` pre-attaches `xvi_poll` on polling `GET` routes,
+reuses `_KeepAlive` connections across same-origin redirects, enables `gzip` on
+`/rgb-frames` and `/events`, and bounds socket wait timeouts on short polls for
+faster recovery over CDN links. Forward and backward motion use the same
+controller; see the [action reference](ACTIONS.md) for distances, angles and
+examples. Run the installer from the extracted directory to use the included
+wheels.
 
 ## ✨ Highlights
 
