@@ -18,7 +18,7 @@ set -euo pipefail
 # ============================================================================
 REPO_OWNER="xvirobotics"
 REPO_NAME="xvinavbench"
-DEFAULT_VERSION="${XVI_VERSION:-0.1.2}"
+DEFAULT_VERSION="${XVI_VERSION:-0.1.3}"
 DEFAULT_SERVER_VERSION="${XVI_SERVER_VERSION:-${XVI_VERSION:-0.1.1}}"
 DEFAULT_PYTHON="${XVI_PYTHON_VERSION:-3.11}"
 DEFAULT_HOME="${XVI_HOME:-./XVI-Home10}"
@@ -64,7 +64,7 @@ Options:
                        Defaults: "xvinavbench" (--dev), "xvinavbench-client" (--client).
       --home <dir>     Suggested directory for Step 2 HF download (default: ./XVI-Home10).
   -p, --python <ver>   Python version for the conda env (default: 3.11, requires >=3.10).
-  -v, --version <ver>  Client wheel release version (default: 0.1.2).
+  -v, --version <ver>  Client wheel release version (default: 0.1.3).
       --no-hf          Skip installing huggingface_hub (hf CLI) in --dev mode.
       --no-deps        Pass --no-deps when installing xvinavbench_server.
   -h, --help           Show this help and exit.
@@ -489,7 +489,7 @@ printf "  1. Activate the environment:\n"
 printf "       ${BOLD}conda activate %s${NC}\n\n" "$ENV_NAME"
 if [[ "$MODE" == "client" ]]; then
   printf "  2. Request an access token on the Submission page, then connect:\n"
-  printf "       export XVI_API_URL=\"https://xvinavbench.xvirobotics.com/api/v1\"\n"
+  printf "       export XVI_API_URL=\"https://eval-api.xvinavbench.xvirobotics.com/api/v1\"\n"
   printf "       export XVI_APPLICATION_ID=\"<your_application_id>\"\n"
   printf "       export XVI_ACCESS_TOKEN=\"<your_access_token>\"\n"
 else

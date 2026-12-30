@@ -17,7 +17,7 @@ Usage (local server-client loop):
     python policy.py --mode local --home ./XVI-Home10 --episode 1 --out ./runs/random_ep1 --seed 42 --max-steps 9
 
 Usage (remote official server):
-    python policy.py --mode remote --api-url https://xvinavbench.xvirobotics.com/api/v1 \
+    python policy.py --mode remote --api-url https://eval-api.xvinavbench.xvirobotics.com/api/v1 \
         --credentials credentials.json --out ./runs/remote_random --seed 42 --max-steps 9
 
 Environment variables (read by ``create()`` / ``random_policy()``):
@@ -976,7 +976,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     remote = p.add_argument_group("remote mode")
     remote.add_argument(
         "--api-url",
-        default=os.environ.get("XVI_API_URL") or "https://xvinavbench.xvirobotics.com/api/v1",
+        default=os.environ.get("XVI_API_URL") or "https://eval-api.xvinavbench.xvirobotics.com/api/v1",
     )
     remote.add_argument("--credentials", default=None, help="Path to credentials.json from save_credentials()")
     remote.add_argument("--run-id", default=os.environ.get("XVI_RUN_ID") or None, help="Optional existing run_id to resume with --access-token")

@@ -350,7 +350,16 @@ class PolicyRounds(unittest.TestCase):
         import xvinavbench_client as xc
         import xvinavbench_client._client as xc_client
 
-        self.assertEqual(xc.__version__, "0.1.2")
+        self.assertEqual(xc.__version__, "0.1.3")
+        self.assertEqual(B().url, "https://eval-api.xvinavbench.xvirobotics.com")
+        self.assertEqual(
+            policy._parse_args(["--mode", "remote"]).api_url,
+            "https://eval-api.xvinavbench.xvirobotics.com/api/v1",
+        )
+        self.assertEqual(
+            policy._results_portal_url("https://eval-api.xvinavbench.xvirobotics.com/api/v1"),
+            "https://xvinavbench.xvirobotics.com/eval/",
+        )
 
         # 1. _with_poll_nonce appends xvi_poll only to dynamic polling GET routes
         rgb_path = xc_client._with_poll_nonce("/api/v1/sessions/s1/rgb-frames?after=0&timeout_s=2")
@@ -428,7 +437,7 @@ class PolicyRounds(unittest.TestCase):
 
         self.assertIn("xvi_poll=", seen[0][0])
         self.assertEqual(seen[0][1].get("Accept-encoding"), "gzip")
-        self.assertEqual(seen[0][1].get("User-agent"), "xvinavbench-client/0.1.2")
+        self.assertEqual(seen[0][1].get("User-agent"), "xvinavbench-client/0.1.3")
         self.assertEqual(seen[0][2], 12.0)
         self.assertEqual(seen[1][2], 15.0)
         self.assertEqual(seen[2][2], 40.0)

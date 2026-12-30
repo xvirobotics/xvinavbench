@@ -61,15 +61,18 @@ Designed for fairness, scalability, and ease of integration, XVINavBench decoupl
 
 ---
 
-## SDK 0.1.2
+## SDK 0.1.3
 
-`xvinavbench_client 0.1.2` pre-attaches `xvi_poll` on polling `GET` routes,
-reuses `_KeepAlive` connections across same-origin redirects, enables `gzip` on
-`/rgb-frames` and `/events`, and bounds socket wait timeouts on short polls for
-faster recovery over CDN links. Forward and backward motion use the same
-controller; see the [action reference](ACTIONS.md) for distances, angles and
-examples. Run the installer from the extracted directory to use the included
-wheels.
+`xvinavbench_client 0.1.3` switches the default hosted API endpoint to
+`https://eval-api.xvinavbench.xvirobotics.com` (global DCDN dynamic acceleration
+for both domestic and overseas clients) and makes `BenchmarkClient()` default to
+that URL when omitted. It retains all `0.1.2` optimizations: pre-attaching
+`xvi_poll` on polling `GET` routes, reusing `_KeepAlive` connections across
+same-origin redirects, enabling `gzip` on `/rgb-frames` and `/events`, and
+bounding socket wait timeouts on short polls. Forward and backward motion use
+the same controller; see the [action reference](ACTIONS.md) for distances,
+angles and examples. Run the installer from the extracted directory to use the
+included wheels.
 
 ## ✨ Highlights
 
@@ -143,11 +146,11 @@ By default, local runs save **first-person (`playback.mp4`) and third-person (`t
 ### 2. Official Remote Evaluation (`1,640` Episodes)
 
 1. Request your **Application ID** and **Access Token** on the [Official Evaluation Submission Page](https://xvinavbench.xvirobotics.com/eval/).
-2. Export your credentials and run a 1-episode verification against `https://xvinavbench.xvirobotics.com/api/v1`:
+2. Export your credentials and run a 1-episode verification against `https://eval-api.xvinavbench.xvirobotics.com/api/v1`:
 
 ```bash
 conda activate xvinavbench-client
-export XVI_API_URL="https://xvinavbench.xvirobotics.com/api/v1"
+export XVI_API_URL="https://eval-api.xvinavbench.xvirobotics.com/api/v1"
 export XVI_APPLICATION_ID="<your_application_id>"
 export XVI_ACCESS_TOKEN="<your_access_token>"
 
@@ -225,7 +228,7 @@ python -m unittest discover -s tests -v
 ├── tests/                                          # Policy, client and local runtime checks
 ├── dist/
 │   ├── xvinavbench_server-0.1.1-py3-none-any.whl   # Local evaluation server package
-│   └── xvinavbench_client-0.1.1-py3-none-any.whl   # Evaluation client SDK package
+│   └── xvinavbench_client-0.1.3-py3-none-any.whl   # Evaluation client SDK package
 └── LICENSE                                         # Apache-2.0 + NO CLAUDE benchmark code license
 ```
 
